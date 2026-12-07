@@ -1,0 +1,21 @@
+services:
+  llama-1:
+    build: backends/llama-server
+    ports:
+      - "8081:8080"
+    volumes:
+      - ~/.cache/huggingface:/root/.cache/huggingface
+
+  gateway:
+    build: gw
+    ports:
+      - "8080:8080"
+    volumes:
+      - ./gw/config.compose.yaml:/config/config.yaml:ro
+    depends_on:
+      - llama-1
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:8080/health"]
+      interval: 10s
+      timeout: 2s
+      retries: 3
