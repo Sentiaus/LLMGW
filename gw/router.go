@@ -14,6 +14,10 @@ func newRouter(config Config) *gin.Engine {
 		handleHealth(c, config)
 	})
 
+	router.POST("/v1/chat/completions", func(c *gin.Context) {
+		handleChatCompletions(c, config)
+	})
+
 	return router
 }
 
