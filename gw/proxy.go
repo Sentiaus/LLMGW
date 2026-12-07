@@ -1,8 +1,11 @@
 package main
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
+	"io"
 	"log"
 	"net"
 	"net/http"
@@ -15,11 +18,13 @@ import (
 const proxyBackendName = "llama-1"
 const idleTimeout = 30 * time.Second
 
-var proxyClient = newProxyClient()
+// Non-streaming responses send headers only when the whole answer is done.
+var streamClient = newProxyClient(30 * time.Second)
+var nonStreamClient = newProxyClient(5 * time.Minute)
 
-func newProxyClient() *http.Client {
+func newProxyClient(headerTimeout time.Duration) *http.Client {
 	transport := http.DefaultTransport.(*http.Transport).Clone()
-	transport.ResponseHeaderTimeout = 30 * time.Second
+	transport.ResponseHeaderTimeout = headerTimeout
 	return &http.Client{Transport: transport}
 }
 
@@ -37,18 +42,34 @@ func handleChatCompletions(c *gin.Context, config Config) {
 		return
 	}
 
+	body, err := io.ReadAll(c.Request.Body)
+	if err != nil {
+		writeOpenAIError(c, http.StatusBadRequest, "could not read request body", "invalid_request_error")
+		return
+	}
+	var parsed struct {
+		Stream bool `json:"stream"`
+	}
+	// Invalid JSON is left for the backend to reject.
+	_ = json.Unmarshal(body, &parsed)
+
+	client := nonStreamClient
+	if parsed.Stream {
+		client = streamClient
+	}
+
 	// Cancelled when the client disconnects or the idle timer fires.
 	ctx, cancel := context.WithCancel(c.Request.Context())
 	defer cancel()
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, backend.URL+c.Request.URL.Path, c.Request.Body)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, backend.URL+c.Request.URL.Path, bytes.NewReader(body))
 	if err != nil {
 		writeOpenAIError(c, http.StatusInternalServerError, "could not build backend request", "gateway_error")
 		return
 	}
 	req.Header.Set("Content-Type", c.GetHeader("Content-Type"))
 
-	resp, err := proxyClient.Do(req)
+	resp, err := client.Do(req)
 	if err != nil {
 		if c.Request.Context().Err() != nil {
 			log.Printf("proxy backend=%s client_disconnected=true (before response)", backend.Name)
