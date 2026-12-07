@@ -2,3 +2,4 @@ logs/
 docs/
 scripts/
 gw/llmgw
+bench/results/
